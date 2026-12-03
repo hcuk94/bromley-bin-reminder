@@ -10,7 +10,25 @@ This application checks the [Bromley Council waste website](https://recyclingser
 
 Note: Garden Waste is an [optional paid service](https://www.bromley.gov.uk/household-waste-recycling/green-garden-waste/2).
 
+## Garden Waste Renewal Notice
+
+If the page shows a Garden Waste subscription, the Sunday run also sends a renewal notice, by e-mail and (if configured) ntfy, even in a week with no collections:
+
+- from 30 days before the renewal date, a notice that the subscription is due for renewal, with the date and the price shown on the page. If the page says the subscription renews automatically by direct debit, the notice says so;
+- while the subscription is overdue (the council keeps showing it for about four weeks after the renewal date), an overdue notice asking you to check it has been renewed and paid.
+
+No notice is sent for a household without Garden Waste, or while the page shows a cancellation or a pending subscription. If the renewal date cannot be read from the page, a warning is written to the log instead.
+
 ## Application Setup
+
+### Logging
+
+Logs are written to stdout and to a rotating file, `bin-reminder.log` (5 MB per file, 5 backups), in the directory named by the `LOG_DIR` environment variable (default `/logs`). Mount a host directory there to keep the logs, for example `/mnt/media/pi-media/containers/bin-reminder/log:/logs` in `docker-compose.yml`. The directory must be writable by the container user (`sel_user`); if the log file cannot be opened, the app logs to stdout only and prints a warning to stderr.
 
 ## E-Mail Setup
 
+## ntfy Setup
+
+Push notifications through [ntfy](https://ntfy.sh) are optional. Add an `ntfy` block to the config file (see `config/config.yml.template`) with a `topic` and, if you self-host, a `server` (defaults to `https://ntfy.sh`). ntfy.sh limits topic names to 64 characters, and anyone who knows a public topic name can read it, so choose something unguessable. Do not put credentials in the server URL, as it can appear in logs.
+
+Each bin gets its own notification, with an emoji for the bin type. The reminder the night before is sent as high priority, and the weekly reminder as default priority. E-mail reminders are unaffected and are sent as before.

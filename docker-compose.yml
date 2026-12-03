@@ -6,7 +6,8 @@ services:
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     volumes:
-      - /home/pi/.config/bin-reminder:/config
+      - /mnt/media/pi-media/containers/bin-reminder/config:/config
+      - /mnt/media/pi-media/containers/bin-reminder/log:/logs
     restart: unless-stopped
 
 #docker-compose up --pull=always -d

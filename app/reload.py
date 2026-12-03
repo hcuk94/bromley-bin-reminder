@@ -1,24 +1,19 @@
-import logging.config
 import os
-import subprocess
-import sys
 import time
 from logging import Logger, getLogger
-from typing import List
 
-from common.logging import APP_LOGGER_NAME, config
+from common.logging import APP_LOGGER_NAME
 
-logging.config.dictConfig(config)
 logger: Logger = getLogger(APP_LOGGER_NAME)
 
 
 class ConfigChangePoller:
     _path: str
-    _command: List[str]
+    _command: list[str]
     _last_modified_time: float
     _monitoring: bool
 
-    def __init__(self, path: str, command: List) -> None:
+    def __init__(self, path: str, command: list[str]) -> None:
         self._path = path
         self._command = command
         self._last_modified_time = os.path.getmtime(self._path)
@@ -36,12 +31,13 @@ class ConfigChangePoller:
                         f"Config change detected: {self._path}. Restarting application."
                     )
                     self._last_modified_time = current_modified_time
-                    subprocess.Popen(self._command)
-                    sys.exit(0)
+                    # Replace this process in place so the old instance can never
+                    # keep running (and writing the shared log file) beside the new one.
+                    os.execvp(self._command[0], self._command)
             except FileNotFoundError:
                 logger.error("Config file not found.")
             except Exception:
-                logger.error("Error polling config file.")
+                logger.exception("Error polling config file.")
             finally:
                 time.sleep(1)
 

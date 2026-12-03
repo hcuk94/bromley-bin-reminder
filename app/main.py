@@ -1,22 +1,19 @@
-import logging.config
 import sys
 import time
 from argparse import ArgumentParser, Namespace
+from datetime import datetime
 from logging import Logger, getLogger
 from threading import Thread
 
-from common.logging import APP_LOGGER_NAME, config
-from common.settings import ApplicationSettings, ConfigLoader, validate_settings
-from notification import WasteCollectionNotification
-from notify import Notify, SMTPClient
+from common.logging import APP_LOGGER_NAME, configure_logging
+from common.settings import load_settings
+from notify import build_channels
 from reload import ConfigChangePoller
-from schedule import every, repeat, run_pending
-from scraper import WasteworksScraper
+from reminder import schedule_reminder_runs
+from schedule import default_scheduler, run_pending
+from scraper import SeleniumPageSource, WasteworksScraper
 
-logging.config.dictConfig(config)
 logger: Logger = getLogger(APP_LOGGER_NAME)
-
-logger.info("Starting bromley-bin-reminder.")
 
 
 def parse_args() -> Namespace:
@@ -27,99 +24,36 @@ def parse_args() -> Namespace:
 
 
 def main() -> None:
+    configure_logging()
+    logger.info("Starting bromley-bin-reminder.")
     try:
         args = parse_args()
         config_file = args.config_file
-        configLoader = ConfigLoader(config_file)
-        settings = configLoader.get_config()
-        validate_settings(settings)
-        web_scraper = WasteworksScraper(settings.wasteworks_url)
-        smtp_client = SMTPClient(
-            username=settings.smtp.username,
-            password=settings.smtp.password,
-            server=settings.smtp.server,
-            port=settings.smtp.port,
+        settings = load_settings(config_file)
+
+        def current_time() -> datetime:
+            return datetime.now(settings.timezone)
+
+        web_scraper = WasteworksScraper(
+            SeleniumPageSource(), settings.wasteworks_url, current_time
         )
-        notify = Notify(email_client=smtp_client)
-    except Exception as e:
-        logger.critical(f"Could not load startup configuration: {e}.")
+        logger.info(f"ntfy notifications {'enabled' if settings.ntfy else 'disabled'}.")
+        channels = build_channels(settings)
+    except Exception:
+        logger.exception("Could not load startup configuration.")
         sys.exit(1)
 
-    command = [
-        "poetry",
-        "run",
-        "python",
-        "./app/main.py",
-        "--config-file",
-        config_file,
-    ]
+    # Re-exec the interpreter directly: re-running the `uv run` launcher would stack
+    # another waiting uv parent process on every reload.
+    command = [sys.executable, *sys.argv]
     poller = ConfigChangePoller(path=config_file, command=command)
     polling_thread = Thread(target=poller.poll, daemon=True)
     polling_thread.start()
     logger.info(f"Monitoring config file {config_file} for changes.")
 
-    # @repeat(every(60).seconds, settings, web_scraper, notify)
-    @repeat(
-        every().day.at(settings.remind.time, settings.remind.tz),
-        settings,
-        web_scraper,
-        notify,
+    schedule_reminder_runs(
+        default_scheduler, web_scraper, channels, settings, current_time
     )
-    def daily_job(
-        settings: ApplicationSettings, scraper: WasteworksScraper, notify: Notify
-    ) -> None:
-        try:
-            logger.info("Daily scrape and alert job running.")
-            collections = scraper.get_upcoming_collections()
-            upcoming_collections = [c for c in collections if c.is_tomorrow]
-            logger.info(
-                f"{len(upcoming_collections)} collections scheduled for tomorrow."
-            )
-            if len(upcoming_collections) != 0:
-                services = ", ".join([c.service_name for c in upcoming_collections])
-                logger.info(f"Upcoming collections: [{services}]")
-                logger.info("Sending notifications about tomorrow's collections.")
-                notification = WasteCollectionNotification(
-                    upcoming_collections, period="tomorrow"
-                )
-                notify.send_email(
-                    notification, settings.smtp.username, settings.remind.target_emails
-                )
-        except Exception as e:
-            logger.exception(e)
-
-    # @repeat(every(5).seconds, settings, web_scraper, notify)
-    @repeat(
-        every().sunday.at(settings.remind.time, settings.remind.tz),
-        settings,
-        web_scraper,
-        notify,
-    )
-    def weekly_job(
-        settings: ApplicationSettings, scraper: WasteworksScraper, notify: Notify
-    ) -> None:
-        try:
-            logger.info("Weekly scrape and alert job running.")
-            collections = scraper.get_upcoming_collections()
-            this_week_collections = [c for c in collections if c.is_this_week]
-            this_week_collections = sorted(
-                this_week_collections, key=lambda x: x.next_collection_date
-            )
-            logger.info(
-                f"{len(this_week_collections)} collections scheduled for this upcoming week."
-            )
-            if len(this_week_collections) != 0:
-                services = ", ".join([c.service_name for c in this_week_collections])
-                logger.info(f"Collections this week: [{services}]")
-                logger.info("Sending notifications about this week's collections.")
-                notification = WasteCollectionNotification(
-                    this_week_collections, period="week"
-                )
-                notify.send_email(
-                    notification, settings.smtp.username, settings.remind.target_emails
-                )
-        except Exception as e:
-            logger.exception(e)
 
     try:
         while True:
